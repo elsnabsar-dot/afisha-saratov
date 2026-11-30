@@ -1,0 +1,62 @@
+name: Free Saratov
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'preview = only files; publish = send weekly free digest'
+        type: choice
+        options: [preview, publish]
+        default: preview
+  schedule:
+    - cron: '17 8 * * 4'
+permissions:
+  contents: write
+concurrency:
+  group: afisha-publications
+  cancel-in-progress: false
+jobs:
+  free-events:
+    if: github.event_name == 'workflow_dispatch' || vars.FREE_SARATOV_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: python -m pip install 'requests==2.32.5' 'beautifulsoup4==4.14.2'
+      - name: Build preview or publish
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ACTION: ${{ inputs.action }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "schedule" || "$INPUT_ACTION" == "publish" ]]; then
+            python free_saratov.py --publish
+          else
+            python free_saratov.py
+          fi
+      - name: Preserve publication journal
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ -f state/free_saratov.json ]]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add state/free_saratov.json
+            if ! git diff --cached --quiet; then
+              git commit -m 'Save free events publication journal'
+              git pull --rebase origin main
+              git push origin HEAD:main
+            fi
+          fi
+      - name: Upload free events preview
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: free-saratov-preview
+          path: free-preview/
+          retention-days: 3
